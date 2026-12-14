@@ -489,7 +489,9 @@ private fun ChatTimeline(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_error_message")
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -661,7 +663,9 @@ private fun AssistantMessageBlock(
         )
 
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .then(if (isStreaming) Modifier else Modifier.testTag("assistant_reply_message")),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             segments.forEach { segment ->

@@ -15,7 +15,7 @@ jobs:
   build-apk:
     name: Build Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -81,6 +81,23 @@ jobs:
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -XX:+UseParallelGC"
 
+      - name: Test Firebase AI chat on Android emulator
+        id: firebase_ai_smoke
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            timeout 8m ./gradlew connectedDebugAndroidTest \
+              --no-daemon \
+              --max-workers=2 \
+              --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -XX:+UseParallelGC"
+
       - name: Prepare APK file
         run: cp app/build/outputs/apk/debug/app-debug.apk MirzzAiCode.apk
 
@@ -89,6 +106,25 @@ jobs:
         with:
           name: MirzzAiCode-APK
           path: MirzzAiCode.apk
+
+      - name: Publish versioned APK release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not determine app versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          TAG="v${VERSION_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MirzzAiCode.apk --clobber
+          else
+            gh release create "$TAG" MirzzAiCode.apk \
+              --target "$GITHUB_SHA" \
+              --title "MirzzAiCode $TAG" \
+              --notes "APK MirzzAiCode versi $VERSION_NAME."
+          fi
 
       - name: Publish APK to GitHub Releases
         continue-on-error: true
@@ -102,3 +138,9 @@ jobs:
               --title "MirzzAiCode Latest APK" \
               --notes "APK MirzzAiCode hasil build otomatis via GitHub Actions."
           fi
+
+      - name: Fail workflow if Firebase AI chat test failed
+        if: steps.firebase_ai_smoke.outcome == 'failure'
+        run: |
+          echo "::error::Firebase AI chat smoke test failed. Check the emulator test report for the App Check response."
+          exit 1
