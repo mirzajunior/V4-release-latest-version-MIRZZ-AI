@@ -395,7 +395,7 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
         val lower = raw.lowercase()
         return when {
             "app check" in lower || "403" in lower ->
-                "Verifikasi keamanan Firebase App Check gagal ($raw). Pastikan koneksi internet aktif, tanggal/jam HP akurat, dan APK dibangun dengan google-services.json yang sesuai."
+                "Firebase menolak token App Check ($raw). Perbarui APK. Jika masih terjadi, pastikan provider reCAPTCHA Enterprise aktif di Firebase Console untuk aplikasi Android ini dan site key-nya cocok."
             "network" in lower || "unable to resolve host" in lower ->
                 "Tidak dapat terhubung ke server AI. Periksa koneksi internet kamu lalu coba lagi."
             else -> raw.ifBlank { fallback }
