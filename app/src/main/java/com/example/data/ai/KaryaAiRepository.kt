@@ -3,6 +3,8 @@ package com.example.data.ai
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.local.MessageEntity
+import com.example.data.preferences.ResponseStyle
+import com.example.util.AttachedDocument
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -179,16 +181,22 @@ class KaryaAiRepository {
         userPrompt: String,
         mode: CreationMode,
         attachedImage: Bitmap? = null,
-        deepThink: Boolean = false
+        attachedDocument: AttachedDocument? = null,
+        deepThink: Boolean = false,
+        responseStyle: ResponseStyle = ResponseStyle.NORMAL,
+        customInstructions: String = ""
     ): Flow<AiStreamEvent> = flow {
         val useMediumThinking = mode == CreationMode.GOD_CODING ||
-            (deepThink && (attachedImage != null || userPrompt.trim().length > 24 || mode != CreationMode.AUTO))
+            (deepThink && (attachedImage != null || attachedDocument != null || userPrompt.trim().length > 24 || mode != CreationMode.AUTO))
 
         val augmentedPrompt = buildModeAugmentedPrompt(
             prompt = userPrompt,
             mode = mode,
             hasImage = attachedImage != null,
-            deepThink = useMediumThinking
+            attachedDocument = attachedDocument,
+            deepThink = useMediumThinking,
+            responseStyle = responseStyle,
+            customInstructions = customInstructions
         )
 
         // Merge consecutive same-role entries (e.g. after a failed turn) and ensure history never ends with a user turn.
@@ -287,7 +295,10 @@ class KaryaAiRepository {
         prompt: String,
         mode: CreationMode,
         hasImage: Boolean,
-        deepThink: Boolean
+        attachedDocument: AttachedDocument?,
+        deepThink: Boolean,
+        responseStyle: ResponseStyle,
+        customInstructions: String
     ): String {
         val imageNote = if (hasImage) " (Gunakan gambar/sketsa yang dilampirkan sebagai referensi utama). " else ""
         val isSmoothAnimate = prompt.contains("smooth animate", ignoreCase = true) ||
@@ -302,20 +313,33 @@ class KaryaAiRepository {
         } else {
             ""
         }
+        val styleDirective = if (responseStyle.directive.isNotBlank()) " ${responseStyle.directive}" else ""
+        val customNote = customInstructions.trim().takeIf { it.isNotEmpty() }
+            ?.let { " [INSTRUKSI KHUSUS PENGGUNA: $it]" }.orEmpty()
+        val documentBlock = attachedDocument?.let { doc ->
+            "\n\n[FILE TERLAMPIR: ${doc.fileName}]\n```\n${doc.content}\n```"
+        }.orEmpty()
+
+        val directives = "$imageNote$smoothDirective$deepThinkDirective$styleDirective$customNote"
         return when (mode) {
-            CreationMode.AUTO -> if (hasImage || isSmoothAnimate || deepThink) "$prompt$imageNote$smoothDirective$deepThinkDirective" else prompt
+            CreationMode.AUTO ->
+                if (directives.isNotBlank() || documentBlock.isNotEmpty()) {
+                    "$prompt$directives$documentBlock"
+                } else {
+                    prompt
+                }
             CreationMode.GOD_CODING ->
-                "[Mode: CODING LEVEL DEWA]$imageNote$smoothDirective$deepThinkDirective Jawab sebagai Principal Software Architect & Senior Engineer kelas dunia. Tulis kode produksi yang sangat rapi, modular, optimal (Big-O & memori efisien), aman, lengkap dengan penanganan error & edge-case, tanpa placeholder/TODO. Jika paling pas berupa alat/simulasi/visualisasi interaktif, bungkus demo langsung jalan di <artifact type=\"code\">; jika berupa arsitektur/kode multi-file (Kotlin, Python, TS, Rust, SQL, dll.), berikan kode lengkap per file + ringkasan arsitektur. Permintaan pengguna: $prompt"
+                "[Mode: CODING LEVEL DEWA]$directives Jawab sebagai Principal Software Architect & Senior Engineer kelas dunia. Tulis kode produksi yang sangat rapi, modular, optimal (Big-O & memori efisien), aman, lengkap dengan penanganan error & edge-case, tanpa placeholder/TODO. Jika paling pas berupa alat/simulasi/visualisasi interaktif, bungkus demo langsung jalan di <artifact type=\"code\">; jika berupa arsitektur/kode multi-file (Kotlin, Python, TS, Rust, SQL, dll.), berikan kode lengkap per file + ringkasan arsitektur. Permintaan pengguna: $prompt$documentBlock"
             CreationMode.GAME ->
-                "[Mode: GAME PRO]$imageNote$smoothDirective$deepThinkDirective Buatlah game HTML5 Canvas 60fps yang sangat seru, penuh partikel, suara Web Audio API, HUD skor & high score, wave/level menantang, dan kontrol sentuh responsif di dalam <artifact type=\"game\">. Permintaan pengguna: $prompt"
+                "[Mode: GAME PRO]$directives Buatlah game HTML5 Canvas 60fps yang sangat seru, penuh partikel, suara Web Audio API, HUD skor & high score, wave/level menantang, dan kontrol sentuh responsif di dalam <artifact type=\"game\">. Permintaan pengguna: $prompt$documentBlock"
             CreationMode.ANIMATION ->
-                "[Mode: ANIMASI CEPAT & SMOOTH]$imageNote$smoothDirective$deepThinkDirective Buatlah animasi interaktif HTML5 Canvas/SVG 60fps bergaya Claude Artifacts yang langsung merender cepat pada frame pertama (cap DPR max 2, object pooling tanpa lag), responsif terhadap sentuhan jari, dengan kontrol parameter ringkas di dalam <artifact type=\"animation\">. Permintaan pengguna: $prompt"
+                "[Mode: ANIMASI CEPAT & SMOOTH]$directives Buatlah animasi interaktif HTML5 Canvas/SVG 60fps bergaya Claude Artifacts yang langsung merender cepat pada frame pertama (cap DPR max 2, object pooling tanpa lag), responsif terhadap sentuhan jari, dengan kontrol parameter ringkas di dalam <artifact type=\"animation\">. Permintaan pengguna: $prompt$documentBlock"
             CreationMode.UI ->
-                "[Mode: MINI APP]$imageNote$smoothDirective$deepThinkDirective Buatlah aplikasi web mini fungsional yang benar-benar bisa dipakai di ponsel (lengkap dengan interaksi & penyimpanan lokal bila perlu) di dalam <artifact type=\"ui\">. Permintaan pengguna: $prompt"
+                "[Mode: MINI APP]$directives Buatlah aplikasi web mini fungsional yang benar-benar bisa dipakai di ponsel (lengkap dengan interaksi & penyimpanan lokal bila perlu) di dalam <artifact type=\"ui\">. Permintaan pengguna: $prompt$documentBlock"
             CreationMode.DIAGRAM ->
-                "[Mode: DIAGRAM & SLIDE]$imageNote$smoothDirective$deepThinkDirective Buatlah diagram interaktif (flowchart/mind-map/infografis) atau dek slide presentasi dengan tombol Next/Prev & detail node di dalam <artifact type=\"diagram\">. Permintaan pengguna: $prompt"
+                "[Mode: DIAGRAM & SLIDE]$directives Buatlah diagram interaktif (flowchart/mind-map/infografis) atau dek slide presentasi dengan tombol Next/Prev & detail node di dalam <artifact type=\"diagram\">. Permintaan pengguna: $prompt$documentBlock"
             CreationMode.ANDROID_APK ->
-                "[Mode: APP ANDROID & APK]$imageNote$smoothDirective$deepThinkDirective Buatlah purwarupa aplikasi Android Material 3 yang bisa diklik langsung di dalam <artifact type=\"android\">, lalu sertakan pula kode Kotlin Jetpack Compose (`MainActivity.kt`) yang siap di-build menjadi APK lewat GitHub Actions. Permintaan pengguna: $prompt"
+                "[Mode: APP ANDROID & APK]$directives Buatlah purwarupa aplikasi Android Material 3 yang bisa diklik langsung di dalam <artifact type=\"android\">, lalu sertakan pula kode Kotlin Jetpack Compose (`MainActivity.kt`) yang siap di-build menjadi APK lewat GitHub Actions. Permintaan pengguna: $prompt$documentBlock"
         }
     }
 }

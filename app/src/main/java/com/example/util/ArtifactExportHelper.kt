@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,13 @@ import java.io.File
 
 private const val TAG = "ArtifactExportHelper"
 private const val MAX_IMAGE_DIM = 1280
+private const val MAX_DOC_CHARS = 32_000
+
+data class AttachedDocument(
+    val fileName: String,
+    val content: String,
+    val sizeBytes: Int
+)
 
 object ArtifactExportHelper {
 
@@ -52,6 +60,45 @@ object ArtifactExportHelper {
             null
         }
     }
+
+    suspend fun readAttachedTextDocument(context: Context, uri: Uri): AttachedDocument? =
+        withContext(Dispatchers.IO) {
+            try {
+                var displayName = "dokumen.txt"
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                displayName = cursor.getString(idx)?.takeIf { it.isNotBlank() } ?: displayName
+                            }
+                        }
+                    }
+
+                val rawText = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        val buffer = CharArray(MAX_DOC_CHARS + 1)
+                        val readCount = reader.read(buffer, 0, buffer.size)
+                        if (readCount <= 0) "" else String(buffer, 0, readCount.coerceAtMost(MAX_DOC_CHARS))
+                    }
+                } ?: return@withContext null
+
+                if (rawText.isBlank()) return@withContext null
+                val truncated = if (rawText.length >= MAX_DOC_CHARS) {
+                    "$rawText\n\n...(dipotong pada $MAX_DOC_CHARS karakter)"
+                } else {
+                    rawText
+                }
+                AttachedDocument(
+                    fileName = displayName,
+                    content = truncated,
+                    sizeBytes = rawText.toByteArray(Charsets.UTF_8).size
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read attached document", e)
+                null
+            }
+        }
 
     fun shareArtifactFile(
         context: Context,

@@ -11,6 +11,29 @@ import kotlinx.coroutines.flow.map
 
 private val Context.themeDataStore by preferencesDataStore(name = "karya_preferences")
 
+enum class ResponseStyle(val label: String, val subtitle: String, val directive: String) {
+    NORMAL(
+        label = "Normal",
+        subtitle = "Seimbang, hangat & jelas",
+        directive = ""
+    ),
+    CONCISE(
+        label = "Ringkas",
+        subtitle = "Padat, langsung ke inti & kode",
+        directive = "[GAYA JAWABAN: RINGKAS] Jawab super padat, langsung ke solusi atau kode inti tanpa basa-basi panjang."
+    ),
+    EXPLANATORY(
+        label = "Edukatif",
+        subtitle = "Penjelasan mendalam ala mentor",
+        directive = "[GAYA JAWABAN: EDUKATIF] Jelaskan konsep, alasan desain, dan langkah kerja secara runtut dan mudah dipahami seperti mentor senior."
+    ),
+    FORMAL(
+        label = "Profesional",
+        subtitle = "Terstruktur, rapi & teknis",
+        directive = "[GAYA JAWABAN: PROFESIONAL] Gunakan tata bahasa formal, struktur poin yang rapi, dan terminologi rekayasa perangkat lunak yang presisi."
+    )
+}
+
 data class LocalSessionProfile(
     val active: Boolean = false,
     val displayName: String = "",
@@ -22,6 +45,8 @@ class ThemePreferences(private val context: Context) {
     private val localActiveKey = booleanPreferencesKey("local_session_active")
     private val localNameKey = stringPreferencesKey("local_session_name")
     private val localEmailKey = stringPreferencesKey("local_session_email")
+    private val responseStyleKey = stringPreferencesKey("claude_response_style")
+    private val customInstructionsKey = stringPreferencesKey("claude_custom_instructions")
 
     val themePreference: Flow<ThemePreference> = context.themeDataStore.data.map { prefs ->
         when (prefs[themeKey]) {
@@ -37,6 +62,15 @@ class ThemePreferences(private val context: Context) {
             displayName = prefs[localNameKey].orEmpty(),
             email = prefs[localEmailKey].orEmpty()
         )
+    }
+
+    val responseStyle: Flow<ResponseStyle> = context.themeDataStore.data.map { prefs ->
+        val raw = prefs[responseStyleKey]
+        ResponseStyle.entries.firstOrNull { it.name == raw } ?: ResponseStyle.NORMAL
+    }
+
+    val customInstructions: Flow<String> = context.themeDataStore.data.map { prefs ->
+        prefs[customInstructionsKey].orEmpty()
     }
 
     suspend fun setThemePreference(preference: ThemePreference) {
@@ -58,6 +92,23 @@ class ThemePreferences(private val context: Context) {
             prefs[localActiveKey] = false
             prefs.remove(localNameKey)
             prefs.remove(localEmailKey)
+        }
+    }
+
+    suspend fun setResponseStyle(style: ResponseStyle) {
+        context.themeDataStore.edit { prefs ->
+            prefs[responseStyleKey] = style.name
+        }
+    }
+
+    suspend fun setCustomInstructions(instructions: String) {
+        context.themeDataStore.edit { prefs ->
+            val trimmed = instructions.trim()
+            if (trimmed.isEmpty()) {
+                prefs.remove(customInstructionsKey)
+            } else {
+                prefs[customInstructionsKey] = trimmed.take(1500)
+            }
         }
     }
 }

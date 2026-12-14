@@ -22,9 +22,13 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -32,9 +36,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +72,21 @@ fun KaryaDrawerContent(
     onNewChat: () -> Unit,
     onOpenGallery: () -> Unit,
     onSelectConversation: (Long) -> Unit,
+    onRenameConversation: (Long, String) -> Unit,
     onDeleteConversation: (Long) -> Unit,
     onSelectTheme: (ThemePreference) -> Unit,
     onSignOut: () -> Unit
 ) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var renamingConversation by remember { mutableStateOf<ConversationEntity?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+
+    val filteredConversations = remember(conversations, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) conversations
+        else conversations.filter { it.title.contains(q, ignoreCase = true) }
+    }
+
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         drawerContentColor = MaterialTheme.colorScheme.onSurface,
@@ -171,7 +193,47 @@ fun KaryaDrawerContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        text = "Cari riwayat obrolan…",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("drawer_clear_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus pencarian",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("drawer_search_input")
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = stringResource(R.string.chat_history),
@@ -193,8 +255,17 @@ fun KaryaDrawerContent(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp)
                         )
                     }
+                } else if (filteredConversations.isEmpty()) {
+                    item {
+                        Text(
+                            text = "Tidak ada obrolan yang cocok dengan \"$searchQuery\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp)
+                        )
+                    }
                 } else {
-                    items(conversations, key = { it.id }) { conv ->
+                    items(filteredConversations, key = { it.id }) { conv ->
                         val isSelected = currentScreen == AppScreen.CHAT && conv.id == activeConversationId
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -211,7 +282,7 @@ fun KaryaDrawerContent(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -224,7 +295,7 @@ fun KaryaDrawerContent(
                                     },
                                     modifier = Modifier.size(17.dp)
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = conv.title,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -235,8 +306,22 @@ fun KaryaDrawerContent(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
+                                    onClick = {
+                                        renamingConversation = conv
+                                        renameDraft = conv.title
+                                    },
+                                    modifier = Modifier.testTag("rename_chat_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Ganti nama obrolan",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                IconButton(
                                     onClick = { onDeleteConversation(conv.id) },
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.testTag("delete_chat_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -370,6 +455,43 @@ fun KaryaDrawerContent(
                 }
             }
         }
+    }
+
+    renamingConversation?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renamingConversation = null },
+            title = { Text("Ganti Nama Obrolan") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    placeholder = { Text("Masukkan judul baru…") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_chat_dialog_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renameDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onRenameConversation(target.id, trimmed)
+                        }
+                        renamingConversation = null
+                    },
+                    modifier = Modifier.testTag("confirm_rename_chat_button")
+                ) {
+                    Text("Simpan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingConversation = null }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 

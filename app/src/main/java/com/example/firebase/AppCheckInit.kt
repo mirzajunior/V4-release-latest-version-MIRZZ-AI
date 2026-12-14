@@ -12,6 +12,8 @@ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 private const val TAG = "AppCheckInit"
 
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
+private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
+private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 fun configureAppCheck(context: Context, intent: Intent?) {
@@ -20,15 +22,18 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseApp.initializeApp(context)
         }
 
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val debugPrefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
+
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                context.getSharedPreferences(
-                    "com.google.firebase.appcheck.debug.store.$persistenceKey",
-                    Context.MODE_PRIVATE
-                ).edit()
-                    .putString("com.google.firebase.appcheck.debug.DEBUG_SECRET", debugToken)
+                // Synchronous commit ensures DebugAppCheckProviderFactory reads the secret immediately.
+                debugPrefs.edit()
+                    .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
@@ -37,15 +42,28 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 return
             }
 
+            // If a valid debug token was injected in an earlier emulator launch, keep using it.
+            val persistedDebugSecret = debugPrefs.getString(DEBUG_SECRET_KEY, null)
+            if (!persistedDebugSecret.isNullOrBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "DebugAppCheckProviderFactory installed with persisted debug secret.")
+                return
+            }
+
+            // On real user devices (e.g., GitHub Actions Debug APK without Intent debug token),
+            // attest via reCAPTCHA Enterprise so Firebase AI Logic never rejects unregistered UUIDs.
             if (installRecaptchaProviderIfConfigured(context)) {
                 return
             }
 
-            Log.e(TAG, "No App Check provider is configured for this debug build.")
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                DebugAppCheckProviderFactory.getInstance()
+            )
+            Log.w(TAG, "Fallback to DebugAppCheckProviderFactory without Intent token or reCAPTCHA key.")
         } else {
-            if (!installRecaptchaProviderIfConfigured(context)) {
-                Log.e(TAG, "No App Check provider is configured for this release build.")
-            }
+            installRecaptchaProviderIfConfigured(context)
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)

@@ -42,10 +42,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +85,7 @@ import com.example.ui.components.ArtifactStudioOverlay
 import com.example.ui.components.AssistantMessageActions
 import com.example.ui.components.BuildingArtifactCard
 import com.example.ui.components.ClaudeComposer
+import com.example.ui.components.ClaudePreferencesSheet
 import com.example.ui.components.ClaudeSparkMark
 import com.example.ui.components.GalleryScreen
 import com.example.ui.components.KaryaDrawerContent
@@ -93,6 +97,7 @@ import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.viewmodel.AiUiState
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.KaryaViewModel
+import com.example.util.ArtifactExportHelper
 import kotlinx.coroutines.launch
 
 @Composable
@@ -112,20 +117,32 @@ fun KaryaApp(
     val openedArtifact by viewModel.openedArtifact.collectAsStateWithLifecycle()
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val attachedBitmap by viewModel.attachedBitmap.collectAsStateWithLifecycle()
+    val attachedDocument by viewModel.attachedDocument.collectAsStateWithLifecycle()
     val isEnhancingPrompt by viewModel.isEnhancingPrompt.collectAsStateWithLifecycle()
     val isDeepThink by viewModel.isDeepThink.collectAsStateWithLifecycle()
+    val responseStyle by viewModel.responseStyle.collectAsStateWithLifecycle()
+    val customInstructions by viewModel.customInstructions.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var composerText by rememberSaveable { mutableStateOf("") }
     var showTemplatesSheet by rememberSaveable { mutableStateOf(false) }
+    var showPreferencesSheet by rememberSaveable { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             viewModel.attachImageFromUri(uri)
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachDocumentFromUri(uri)
         }
     }
 
@@ -174,6 +191,9 @@ fun KaryaApp(
                     onSelectConversation = { id ->
                         viewModel.selectConversation(id)
                         scope.launch { drawerState.close() }
+                    },
+                    onRenameConversation = { id, newTitle ->
+                        viewModel.renameConversation(id, newTitle)
                     },
                     onDeleteConversation = { id -> viewModel.deleteConversation(id) },
                     onSelectTheme = { pref -> viewModel.setThemePreference(pref) },
@@ -243,6 +263,54 @@ fun KaryaApp(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+
+                                if (currentScreen == AppScreen.CHAT && messages.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            val md = viewModel.buildMarkdownTranscript(activeTitle, messages)
+                                            val ok = ArtifactExportHelper.shareArtifactFile(
+                                                context = context,
+                                                title = activeTitle,
+                                                content = md,
+                                                extension = "md",
+                                                mimeType = "text/markdown"
+                                            )
+                                            if (!ok) {
+                                                Toast.makeText(context, "Gagal mengekspor transkrip.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("topbar_export_chat_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = "Ekspor obrolan ke Markdown"
+                                        )
+                                    }
+                                }
+
+                                if (currentScreen == AppScreen.CHAT && messages.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            val md = viewModel.buildMarkdownTranscript(activeTitle, messages)
+                                            val ok = ArtifactExportHelper.shareArtifactFile(
+                                                context = context,
+                                                title = activeTitle,
+                                                content = md,
+                                                extension = "md",
+                                                mimeType = "text/markdown"
+                                            )
+                                            if (!ok) {
+                                                Toast.makeText(context, "Gagal mengekspor transkrip.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("topbar_export_chat_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = "Ekspor obrolan ke Markdown"
+                                        )
+                                    }
                                 }
 
                                 IconButton(
@@ -321,6 +389,9 @@ fun KaryaApp(
                                         },
                                         onRegenerate = { viewModel.regenerateLastReply() },
                                         onFollowUp = { prompt -> viewModel.sendMessage(prompt) },
+                                        onReusePrompt = { promptText ->
+                                            composerText = promptText
+                                        },
                                         onDismissError = { viewModel.dismissError() },
                                         modifier = Modifier
                                             .widthIn(max = 720.dp)
@@ -341,6 +412,11 @@ fun KaryaApp(
                                     )
                                 },
                                 onClearImage = { viewModel.clearAttachedImage() },
+                                attachedDocument = attachedDocument,
+                                onPickDocument = {
+                                    documentPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                onClearDocument = { viewModel.clearAttachedDocument() },
                                 isEnhancingPrompt = isEnhancingPrompt,
                                 onEnhancePrompt = {
                                     viewModel.enhanceComposerPrompt(composerText) { upgraded ->
@@ -350,6 +426,9 @@ fun KaryaApp(
                                 onOpenTemplates = { showTemplatesSheet = true },
                                 isDeepThink = isDeepThink,
                                 onToggleDeepThink = { viewModel.toggleDeepThink() },
+                                responseStyle = responseStyle,
+                                hasCustomInstructions = customInstructions.isNotBlank(),
+                                onOpenPreferences = { showPreferencesSheet = true },
                                 onVoiceInput = {
                                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                         putExtra(
@@ -397,6 +476,16 @@ fun KaryaApp(
             )
         }
 
+        if (showPreferencesSheet) {
+            ClaudePreferencesSheet(
+                selectedStyle = responseStyle,
+                customInstructions = customInstructions,
+                onSelectStyle = { style -> viewModel.setResponseStyle(style) },
+                onSaveCustomInstructions = { instructions -> viewModel.setCustomInstructions(instructions) },
+                onDismiss = { showPreferencesSheet = false }
+            )
+        }
+
         AnimatedVisibility(
             visible = openedArtifact != null,
             enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
@@ -423,6 +512,7 @@ private fun ChatTimeline(
     onOpenArtifact: (messageId: Long, title: String, type: String, htmlCode: String) -> Unit,
     onRegenerate: () -> Unit,
     onFollowUp: (String) -> Unit,
+    onReusePrompt: (String) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -446,7 +536,10 @@ private fun ChatTimeline(
     ) {
         items(messages, key = { it.id }) { msg ->
             if (msg.role == "user") {
-                UserMessageBubble(text = msg.content)
+                UserMessageBubble(
+                    text = msg.content,
+                    onReusePrompt = onReusePrompt
+                )
             } else {
                 AssistantMessageBlock(
                     rawContent = msg.content,
@@ -489,9 +582,7 @@ private fun ChatTimeline(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_error_message")
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -579,17 +670,34 @@ private fun SmoothThinkingLoadingCard() {
 }
 
 @Composable
-private fun UserMessageBubble(text: String) {
-    val hasImagePrefix = text.startsWith("[Gambar Terlampir]")
-    val displayBody = if (hasImagePrefix) {
-        text.removePrefix("[Gambar Terlampir]").trimStart('\n', ' ')
-    } else {
-        text
-    }
+private fun UserMessageBubble(
+    text: String,
+    onReusePrompt: (String) -> Unit
+) {
+    val parsed = remember(text) {
+        var remaining = text
+        var hasImage = false
+        var attachedFileName: String? = null
 
-    Row(
+        val firstLineEnd = remaining.indexOf('\n')
+        val headerLine = if (firstLineEnd >= 0) remaining.substring(0, firstLineEnd) else remaining
+        val bodyPart = if (firstLineEnd >= 0) remaining.substring(firstLineEnd + 1) else ""
+
+        val fileMatch = Regex("""\[File:\s*([^\]]+)]""").find(headerLine)
+        if ("[Gambar Terlampir]" in headerLine || fileMatch != null) {
+            hasImage = "[Gambar Terlampir]" in headerLine
+            attachedFileName = fileMatch?.groupValues?.getOrNull(1)?.trim()
+            remaining = bodyPart.trimStart('\n', ' ')
+        }
+        Triple(hasImage, attachedFileName, remaining)
+    }
+    val hasImagePrefix = parsed.first
+    val attachedFileName = parsed.second
+    val displayBody = parsed.third
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End
+        horizontalAlignment = Alignment.End
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
@@ -601,27 +709,60 @@ private fun UserMessageBubble(text: String) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (hasImagePrefix) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                if (hasImagePrefix || attachedFileName != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Image,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Gambar Terlampir",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                        if (hasImagePrefix) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Gambar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                        if (attachedFileName != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = attachedFileName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -630,6 +771,35 @@ private fun UserMessageBubble(text: String) {
                         text = displayBody,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        if (displayBody.isNotBlank()) {
+            Surface(
+                onClick = { onReusePrompt(displayBody) },
+                shape = RoundedCornerShape(999.dp),
+                color = androidx.compose.ui.graphics.Color.Transparent,
+                modifier = Modifier
+                    .padding(top = 2.dp, end = 4.dp)
+                    .testTag("reuse_user_prompt_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit dan pakai ulang prompt",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Pakai Ulang",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -663,9 +833,7 @@ private fun AssistantMessageBlock(
         )
 
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .then(if (isStreaming) Modifier else Modifier.testTag("assistant_reply_message")),
+            modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             segments.forEach { segment ->

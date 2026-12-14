@@ -14,10 +14,12 @@ import com.example.data.local.ConversationEntity
 import com.example.data.local.KaryaDatabase
 import com.example.data.local.KaryaRepository
 import com.example.data.local.MessageEntity
+import com.example.data.preferences.ResponseStyle
 import com.example.data.preferences.ThemePreferences
 import com.example.domain.ArtifactParser
 import com.example.ui.theme.ThemePreference
 import com.example.util.ArtifactExportHelper
+import com.example.util.AttachedDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -69,6 +71,9 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
     private val _attachedBitmap = MutableStateFlow<Bitmap?>(null)
     val attachedBitmap: StateFlow<Bitmap?> = _attachedBitmap.asStateFlow()
 
+    private val _attachedDocument = MutableStateFlow<AttachedDocument?>(null)
+    val attachedDocument: StateFlow<AttachedDocument?> = _attachedDocument.asStateFlow()
+
     private val _isEnhancingPrompt = MutableStateFlow(false)
     val isEnhancingPrompt: StateFlow<Boolean> = _isEnhancingPrompt.asStateFlow()
 
@@ -83,6 +88,12 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
 
     val themePreference: StateFlow<ThemePreference> = themePrefs.themePreference
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemePreference.SYSTEM)
+
+    val responseStyle: StateFlow<ResponseStyle> = themePrefs.responseStyle
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ResponseStyle.NORMAL)
+
+    val customInstructions: StateFlow<String> = themePrefs.customInstructions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
@@ -107,6 +118,18 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setResponseStyle(style: ResponseStyle) {
+        viewModelScope.launch {
+            themePrefs.setResponseStyle(style)
+        }
+    }
+
+    fun setCustomInstructions(instructions: String) {
+        viewModelScope.launch {
+            themePrefs.setCustomInstructions(instructions)
+        }
+    }
+
     fun navigateTo(screen: AppScreen) {
         _currentScreen.value = screen
     }
@@ -124,6 +147,21 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearAttachedImage() {
         _attachedBitmap.value = null
+    }
+
+    fun attachDocumentFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val doc = ArtifactExportHelper.readAttachedTextDocument(getApplication(), uri)
+            if (doc != null) {
+                _attachedDocument.value = doc
+            } else {
+                _aiUiState.value = AiUiState.Error("Gagal membaca file teks/kode yang dipilih (pastikan file teks UTF-8 tidak kosong).")
+            }
+        }
+    }
+
+    fun clearAttachedDocument() {
+        _attachedDocument.value = null
     }
 
     fun enhanceComposerPrompt(rawText: String, onEnhanced: (String) -> Unit) {
@@ -168,6 +206,14 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
                 startNewChat()
             }
             repository.deleteConversation(conversationId)
+        }
+    }
+
+    fun renameConversation(conversationId: Long, newTitle: String) {
+        val cleaned = newTitle.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            repository.updateConversationTitle(conversationId, cleaned.take(60))
         }
     }
 
@@ -231,12 +277,21 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(rawPrompt: String, overrideMode: CreationMode? = null) {
         val trimmed = rawPrompt.trim()
         val imageBitmap = _attachedBitmap.value
-        if (trimmed.isEmpty() && imageBitmap == null) return
+        val attachedDoc = _attachedDocument.value
+        if (trimmed.isEmpty() && imageBitmap == null && attachedDoc == null) return
 
         val effectivePrompt = trimmed.ifEmpty {
-            "Analisis gambar ini dan ubah menjadi karya interaktif yang keren!"
+            when {
+                attachedDoc != null && imageBitmap != null ->
+                    "Analisis gambar dan isi file ${attachedDoc.fileName} ini secara menyeluruh!"
+                attachedDoc != null ->
+                    "Analisis, review, dan jelaskan atau perbaiki isi file ${attachedDoc.fileName} ini!"
+                else ->
+                    "Analisis gambar ini dan ubah menjadi karya interaktif yang keren!"
+            }
         }
         _attachedBitmap.value = null
+        _attachedDocument.value = null
 
         activeGenerationJob?.cancel()
         val baseMode = overrideMode ?: _creationMode.value
@@ -262,8 +317,12 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val historyBeforeSend = repository.getMessagesSnapshot(convId)
-                val storedUserText = if (imageBitmap != null) {
-                    "[Gambar Terlampir]\n$effectivePrompt"
+                val prefixParts = buildList {
+                    if (imageBitmap != null) add("[Gambar Terlampir]")
+                    if (attachedDoc != null) add("[File: ${attachedDoc.fileName}]")
+                }
+                val storedUserText = if (prefixParts.isNotEmpty()) {
+                    "${prefixParts.joinToString(" ")}\n$effectivePrompt"
                 } else {
                     effectivePrompt
                 }
@@ -277,7 +336,10 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
                     userPrompt = effectivePrompt,
                     mode = modeToUse,
                     attachedImage = imageBitmap,
-                    deepThink = _isDeepThink.value
+                    attachedDocument = attachedDoc,
+                    deepThink = _isDeepThink.value,
+                    responseStyle = responseStyle.value,
+                    customInstructions = customInstructions.value
                 ).collect { event ->
                     when (event) {
                         is AiStreamEvent.Delta -> {
@@ -390,12 +452,25 @@ class KaryaViewModel(application: Application) : AndroidViewModel(application) {
         return if (singleLine.length <= 42) singleLine else singleLine.take(39) + "…"
     }
 
+    fun buildMarkdownTranscript(title: String, messages: List<MessageEntity>): String {
+        val sb = StringBuilder()
+        sb.append("# ").append(title.ifBlank { "Obrolan MirzzAiCode" }).append("\n\n")
+        messages.forEach { msg ->
+            val speaker = if (msg.role == "user") "## Anda" else "## MirzzAiCode"
+            val cleanedContent = msg.content
+                .replace(Regex("""<thinking\b[^>]*>[\s\S]*?</thinking>""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            sb.append(speaker).append("\n\n").append(cleanedContent).append("\n\n---\n\n")
+        }
+        return sb.toString()
+    }
+
     private fun formatAiErrorMessage(e: Exception, fallback: String): String {
         val raw = e.localizedMessage.orEmpty()
         val lower = raw.lowercase()
         return when {
             "app check" in lower || "403" in lower ->
-                "Firebase menolak token App Check ($raw). Perbarui APK. Jika masih terjadi, pastikan provider reCAPTCHA Enterprise aktif di Firebase Console untuk aplikasi Android ini dan site key-nya cocok."
+                "Verifikasi keamanan Firebase App Check gagal ($raw). Pastikan koneksi internet aktif, tanggal/jam HP akurat, dan APK dibangun dengan google-services.json yang sesuai."
             "network" in lower || "unable to resolve host" in lower ->
                 "Tidak dapat terhubung ke server AI. Periksa koneksi internet kamu lalu coba lagi."
             else -> raw.ifBlank { fallback }

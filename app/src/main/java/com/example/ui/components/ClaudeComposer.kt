@@ -25,14 +25,17 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Web
@@ -52,9 +55,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ai.CreationMode
+import com.example.data.preferences.ResponseStyle
+import com.example.util.AttachedDocument
 
 @Composable
 fun ClaudeComposer(
@@ -65,11 +71,17 @@ fun ClaudeComposer(
     attachedBitmap: Bitmap?,
     onPickImage: () -> Unit,
     onClearImage: () -> Unit,
+    attachedDocument: AttachedDocument?,
+    onPickDocument: () -> Unit,
+    onClearDocument: () -> Unit,
     isEnhancingPrompt: Boolean,
     onEnhancePrompt: () -> Unit,
     onOpenTemplates: () -> Unit,
     isDeepThink: Boolean,
     onToggleDeepThink: () -> Unit,
+    responseStyle: ResponseStyle,
+    hasCustomInstructions: Boolean,
+    onOpenPreferences: () -> Unit,
     onVoiceInput: () -> Unit,
     isGenerating: Boolean,
     onSend: () -> Unit,
@@ -128,6 +140,54 @@ fun ClaudeComposer(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.remove_image)
                             )
+                        }
+                    }
+                }
+
+                if (attachedDocument != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = attachedDocument.fileName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val kb = ((attachedDocument.sizeBytes / 1024f).coerceAtLeast(0.1f))
+                                Text(
+                                    text = String.format("%.1f KB • Siap dianalisis AI", kb),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = onClearDocument,
+                                modifier = Modifier.testTag("remove_attached_document_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Hapus dokumen"
+                                )
+                            }
                         }
                     }
                 }
@@ -235,7 +295,7 @@ fun ClaudeComposer(
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         IconButton(
                             onClick = onPickImage,
@@ -246,6 +306,22 @@ fun ClaudeComposer(
                                 imageVector = Icons.Rounded.AddPhotoAlternate,
                                 contentDescription = stringResource(R.string.attach_image),
                                 tint = if (attachedBitmap != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onPickDocument,
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag("attach_document_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "Lampirkan file kode atau teks",
+                                tint = if (attachedDocument != null) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -346,9 +422,61 @@ fun ClaudeComposer(
                                 )
                             }
                         }
+
+                        val styleActive = responseStyle != ResponseStyle.NORMAL || hasCustomInstructions
+                        Surface(
+                            onClick = onOpenPreferences,
+                            enabled = !isGenerating,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (styleActive) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (styleActive) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier.testTag("response_style_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Style,
+                                    contentDescription = "Gaya & Instruksi Khusus",
+                                    tint = if (styleActive) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (hasCustomInstructions && responseStyle == ResponseStyle.NORMAL) {
+                                        "Kustom"
+                                    } else {
+                                        responseStyle.label
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (styleActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (styleActive) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
                     }
 
-                    val canSend = text.isNotBlank() || attachedBitmap != null
+                    val canSend = text.isNotBlank() || attachedBitmap != null || attachedDocument != null
                     Surface(
                         onClick = {
                             if (isGenerating) onStop() else if (canSend) onSend()

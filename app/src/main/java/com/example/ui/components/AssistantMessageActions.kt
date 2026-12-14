@@ -3,10 +3,14 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,11 +23,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +42,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import java.util.Locale
+import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssistantMessageActions(
     rawContent: String,
@@ -47,6 +57,49 @@ fun AssistantMessageActions(
 ) {
     val context = LocalContext.current
     var copiedReply by remember { mutableStateOf(false) }
+    var isSpeaking by remember { mutableStateOf(false) }
+    var isTtsReady by remember { mutableStateOf(false) }
+
+    val tts = remember(context) {
+        var instance: TextToSpeech? = null
+        instance = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val idLocale = Locale("id", "ID")
+                val res = instance?.setLanguage(idLocale)
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    instance?.setLanguage(Locale.getDefault())
+                }
+                isTtsReady = true
+            }
+        }.apply {
+            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    isSpeaking = true
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    isSpeaking = false
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    isSpeaking = false
+                }
+
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    isSpeaking = false
+                }
+            })
+        }
+        instance
+    }
+
+    DisposableEffect(tts) {
+        onDispose {
+            tts.stop()
+            tts.shutdown()
+        }
+    }
 
     LaunchedEffect(copiedReply) {
         if (copiedReply) {
@@ -61,6 +114,10 @@ fun AssistantMessageActions(
             .trim()
     }
 
+    val speakableText = remember(cleanCopyText) {
+        buildSpeakableText(cleanCopyText)
+    }
+
     val followUpSuggestions = remember(rawContent) {
         buildSmartFollowUps(rawContent)
     }
@@ -71,9 +128,9 @@ fun AssistantMessageActions(
             .padding(top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 onClick = {
@@ -107,6 +164,66 @@ fun AssistantMessageActions(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (speakableText.isNotEmpty()) {
+                Surface(
+                    onClick = {
+                        if (isSpeaking) {
+                            tts.stop()
+                            isSpeaking = false
+                        } else if (isTtsReady) {
+                            isSpeaking = true
+                            val utteranceId = UUID.randomUUID().toString()
+                            tts.speak(
+                                speakableText.take(3900),
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                utteranceId
+                            )
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Mesin suara sedang disiapkan…",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSpeaking) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("tts_read_aloud_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                            contentDescription = if (isSpeaking) "Hentikan suara" else "Bacakan jawaban",
+                            tint = if (isSpeaking) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isSpeaking) "Berhenti" else "Bacakan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSpeaking) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
             }
 
@@ -174,6 +291,15 @@ fun AssistantMessageActions(
             }
         }
     }
+}
+
+private fun buildSpeakableText(cleanedText: String): String {
+    return cleanedText
+        .replace(Regex("""<artifact\b[^>]*>[\s\S]*?</artifact>""", RegexOption.IGNORE_CASE), " Artefak interaktif siap dibuka. ")
+        .replace(Regex("""```[\s\S]*?```"""), " Blok kode tersedia di layar. ")
+        .replace(Regex("""[`#*>_~]+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
 }
 
 private fun buildSmartFollowUps(rawContent: String): List<String> {
